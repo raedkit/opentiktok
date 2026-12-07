@@ -130,6 +130,42 @@ test('the creator follow button works with the TV remote', async t => {
     }
   });
 
+  await t.test('opens the native TikTok profile and refreshes the follow button on return', async () => {
+    const page = await browser.newPage();
+    try {
+      await openChannel(page, { relation: 0 });
+      const follow = page.getByRole('button', { name: 'Follow', exact: true });
+      const native = page.getByRole('button', { name: 'View TikTok profile', exact: true });
+      await follow.waitFor();
+      await native.waitFor();
+      await page.route('**/api/commit/follow/user/?*', route =>
+        route.fulfill({ json: { status_code: 0, follow_status: 1 } }));
+      await page.keyboard.press('ArrowUp');
+      await page.keyboard.press('ArrowRight');
+      await native.and(page.locator('.focused')).waitFor();
+      await page.keyboard.press('ArrowLeft');
+      await follow.and(page.locator('.focused')).waitFor();
+      await page.keyboard.press('Enter');
+      await page.getByRole('button', { name: 'Unfollow', exact: true }).and(page.locator('.focused')).waitFor();
+      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('Enter');
+      await page.waitForURL('**/@creator');
+      await page.locator('.profile').waitFor({ state: 'hidden' });
+
+      await page.route('**/api/user/detail/?*', route => route.fulfill({ json: {
+        userInfo: { user: { ...author, relation: 0 } },
+      } }));
+      await page.evaluate(() => history.back());
+      await page.waitForURL('**/foryou');
+      await follow.waitFor();
+      await native.and(page.locator('.focused')).waitFor();
+      await page.keyboard.press('ArrowDown');
+      await page.locator('.tile.focused').waitFor();
+    } finally {
+      await page.close();
+    }
+  });
+
   for (const [source, options, expected] of [
     ['the feed', { feedRelation: 0 }, 'Follow'],
     ['the feed', { feedRelation: 2 }, 'Unfollow'],
@@ -173,6 +209,9 @@ test('the creator follow button works with the TV remote', async t => {
     try {
       await openChannel(page, { own: true });
       assert.equal(await page.getByRole('button', { name: 'Follow', exact: true }).count(), 0);
+      await page.keyboard.press('ArrowUp');
+      await page.getByRole('button', { name: 'View TikTok profile', exact: true }).and(page.locator('.focused')).waitFor();
+      await page.keyboard.press('ArrowDown');
       await page.keyboard.press('Enter');
       await page.locator('.profile').waitFor({ state: 'hidden' });
     } finally {
