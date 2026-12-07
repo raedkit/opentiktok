@@ -31,7 +31,8 @@ likes and Following are the same as on your phone.
 - **Comments.** Open them from the button beside the video: they come up beside it while it plays on, with
   each comment's replies a press away.
 - **Creators' pages.** Their face beside the video opens who they are and their videos in a grid. Play one and
-  ▲▼ go through theirs; Back takes you to their page, then to your feed where you were.
+  ▲▼ go through theirs; Back takes you to their page, then to your feed where you were. From the first row
+  of the grid, press ▲ and then OK on Follow or Unfollow to update your TikTok account.
 - **Send a video to friends.** The share button beside the video opens TikTok's own share panel, on "Send to
   friends", and you pick who gets it with the remote. When the panel closes, you're back in your feed.
 - **Messages.** In TikTok's menu (◀), Messages lists your chats beside the video. OK opens one, ▲▼ go back
