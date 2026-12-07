@@ -424,11 +424,12 @@
     .pbio { margin-top: 10px; max-width: 560px; font-size: 13.5px; line-height: 1.4; white-space: pre-wrap; color: rgba(255, 255, 255, 0.9);
       display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
     .pbio:empty { display: none; }
-    .pfollow { flex: none; margin-left: auto; padding: 10px 24px; border: 0; border-radius: 8px;
+    .pfollow:not([hidden]) { display: flex; flex: none; gap: 12px; margin-left: auto; }
+    .pfollow button { padding: 10px 24px; border: 0; border-radius: 8px;
       background: #333; color: #fff; font: inherit; font-size: 15px; font-weight: 700; }
-    .pfollow[data-action="follow"] { background: #c51742; }
-    .pfollow.focused, .pfollow:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
-    .pfollow[aria-busy="true"] { opacity: 0.65; }
+    .pfollow [data-action="follow"] { background: #c51742; }
+    .pfollow .focused, .pfollow button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+    .pfollow [aria-busy="true"] { opacity: 0.65; }
     .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
     .tile { position: relative; aspect-ratio: 3 / 4; border-radius: 8px; overflow: hidden; background: #222;
       transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 160ms ease; }
@@ -478,7 +479,10 @@
         <div class="profile"><div class="pscroll">
           <div class="phead"><img class="pav" alt="">
             <div style="min-width:0"><div class="pname"></div><div class="phandle"></div><div class="pstats"></div><div class="pbio"></div></div>
-            <button type="button" class="pfollow" hidden></button>
+            <div class="pfollow" hidden>
+              <button type="button" data-action="follow" hidden></button>
+              <button type="button" data-action="unfollow" hidden></button>
+            </div>
           </div>
           <div class="grid"></div>
           <div class="note pnote"></div>
@@ -489,7 +493,7 @@
     bar = $('.progress > div');
     likeEl = $('.like');
     burstEl = $('.burst');
-    $('.pfollow').addEventListener('click', changeFollow);
+    for (const button of $('.pfollow').children) button.addEventListener('click', changeFollow);
     for (let i = 0; i < 3; i++) {
       const v = document.createElement('video');
       ours.add(v);
@@ -1153,9 +1157,10 @@
     en: { comments: n => `${n} comments`, replies: n => `View ${n} ${n === '1' ? 'reply' : 'replies'}`, hide: 'Hide',
       more: 'View more', none: 'No comments yet', failed: "Couldn't load. Try again later.", creator: 'Creator',
       following: 'Following', followers: 'Followers', likes: 'Likes', noVideos: 'No videos yet',
-      follow: 'Follow', unfollow: 'Unfollow', requested: 'Requested', openOnTikTok: 'Open on TikTok',
+      follow: 'Follow', unfollow: 'Unfollow', cancelFollowRequest: 'Cancel follow request',
       followSignIn: 'Press Menu to sign in to follow creators.',
       followFailed: "Couldn't update the follow status. Try again.",
+      followProfileUnavailable: "Couldn't identify the creator. Try again.",
       private: 'This account is private', pinned: 'Pinned', autoOn: 'Auto: on', autoOff: 'Auto: off',
       notInterested: 'Not interested', feedbackSignIn: 'Sign in to send feedback to TikTok.',
       feedbackSending: 'Sending feedback…', feedbackFailed: "Couldn't send feedback to TikTok. Try again.",
@@ -1168,9 +1173,10 @@
     tr: { comments: n => `${n} yorum`, replies: n => `${n} yanıtı görüntüle`, hide: 'Gizle',
       more: 'Daha fazla görüntüle', none: 'Henüz yorum yok', failed: 'Yüklenemedi. Daha sonra tekrar dene.', creator: 'Üretici',
       following: 'Takip edilen', followers: 'Takipçi', likes: 'Beğeni', noVideos: 'Henüz video yok',
-      follow: 'Takip et', unfollow: 'Takibi bırak', requested: 'İstek gönderildi', openOnTikTok: "TikTok'ta aç",
+      follow: 'Takip et', unfollow: 'Takibi bırak', cancelFollowRequest: 'Takip isteğini iptal et',
       followSignIn: 'Hesapları takip etmek için Menü tuşuna basıp giriş yap.',
       followFailed: 'Takip durumu güncellenemedi. Tekrar dene.',
+      followProfileUnavailable: 'Hesap bilgileri alınamadı. Tekrar dene.',
       private: 'Bu hesap gizli', pinned: 'Sabitlendi', autoOn: 'Oto: açık', autoOff: 'Oto: kapalı',
       notInterested: 'İlgilenmiyorum', feedbackSignIn: "TikTok'a geri bildirim göndermek için giriş yap.",
       feedbackSending: 'Geri bildirim gönderiliyor…', feedbackFailed: "TikTok'a geri bildirim gönderilemedi. Tekrar dene.",
@@ -1430,7 +1436,7 @@
   const focusTile = i => {
     const all = tiles();
     if (!all.length) return;
-    $('.pfollow').classList.remove('focused');
+    $('.pfollow .focused')?.classList.remove('focused');
     i = Math.max(0, Math.min(all.length - 1, i));
     all[tileAt]?.classList.remove('focused');
     tileAt = creator.at = i;
@@ -1445,22 +1451,33 @@
     if (all.length - i <= COLS * 2) morePosts();
   };
 
-  const focusFollow = () => {
+  const focusFollow = button => {
     tiles()[tileAt]?.classList.remove('focused');
-    $('.pfollow').classList.add('focused');
+    $('.pfollow .focused')?.classList.remove('focused');
+    button.classList.add('focused');
     $('.pscroll').scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const paintFollow = () => {
-    const button = $('.pfollow');
+    const buttons = $('.pfollow');
+    const focused = $('.pfollow .focused');
     const action = creator.followAction;
     const busy = followRequests.has(creator.handle);
-    button.hidden = !action;
-    button.dataset.action = action || '';
-    button.textContent = action ? text()[action] : '';
-    button.setAttribute('aria-busy', String(busy));
-    button.setAttribute('aria-disabled', String(busy));
-    if (view === 'profile' && action && !creator.loading && !creator.failed && !tiles().length) focusFollow();
+    const words = text();
+    buttons.hidden = !action;
+    for (const button of buttons.children) {
+      const direction = button.dataset.action;
+      const cancel = direction === 'unfollow' && action === 'requested';
+      button.hidden = action !== 'choose' && action !== direction && !cancel;
+      button.textContent = words[cancel ? 'cancelFollowRequest' : direction];
+      button.setAttribute('aria-busy', String(busy));
+      button.setAttribute('aria-disabled', String(busy));
+    }
+    if (focused?.hidden) focused.classList.remove('focused');
+    const first = $('.pfollow button:not([hidden])');
+    if (view === 'profile' && first && (focused?.hidden || !focused && !creator.loading && !creator.failed && !tiles().length)) {
+      focusFollow(first);
+    }
   };
 
   const openTikTokProfile = () => {
@@ -1468,14 +1485,18 @@
     goTo(`/@${encodeURIComponent(creator.handle)}`);
   };
 
-  const changeFollow = async () => {
+  const changeFollow = async event => {
+    const button = event.currentTarget;
     const profile = creator;
-    const { handle, followAction, uid, secUid } = profile;
-    if (view !== 'profile' || !followAction || followRequests.has(handle)) return;
-    if (followAction === 'openOnTikTok' || followAction === 'requested') return openTikTokProfile();
+    const { handle, uid, secUid } = profile;
+    if (view !== 'profile' || button.hidden || followRequests.has(handle)) return;
     if (signedOut()) return toast(text().followSignIn);
+    if (!uid || !secUid) {
+      loadDetail();
+      return toast(text().followProfileUnavailable);
+    }
 
-    const type = followAction === 'follow' ? 1 : 0;
+    const type = button.dataset.action === 'follow' ? 1 : 0;
     const request = api('/api/commit/follow/user/', {
       user_id: uid, sec_user_id: secUid, type, action_type: type,
       channel_id: 0, from: 18, fromWeb: 1, from_pre: 0,
@@ -1501,6 +1522,19 @@
     return script && JSON.parse(script[1]).__DEFAULT_SCOPE__?.['webapp.user-detail']?.userInfo;
   };
 
+  const actionForRelation = relation => {
+    switch (String(relation)) {
+      case '1':
+      case '3':
+        return 'unfollow';
+      case '0':
+      case '2':
+        return 'follow';
+      default:
+        return 'choose';
+    }
+  };
+
   /** Who they are, from TikTok: their numbers now, their bio, and the id their videos are asked for by. */
   const loadDetail = () => {
     const profile = creator;
@@ -1520,9 +1554,13 @@
         { timeout: 8_000 }).catch(() => null);
       let info = detail?.userInfo;
       if (creator !== profile) return;
-      if (!own && !signedOut() && info?.user?.relation == null) {
+      const user = info?.user;
+      if (!own && !signedOut() && (actionForRelation(user?.relation) === 'choose'
+        || !(profile.uid || user?.id) || !(profile.secUid || user?.secUid))) {
         const pageInfo = await profileFromPage(handle).catch(() => null);
-        if (pageInfo?.user?.uniqueId?.toLowerCase() === handle.toLowerCase()) info = pageInfo;
+        if (pageInfo?.user?.uniqueId?.toLowerCase() === handle.toLowerCase()) {
+          info = { ...info, ...pageInfo, user: { ...user, ...pageInfo.user } };
+        }
       }
       if (creator !== profile) return;
       const u = info?.user;
@@ -1535,14 +1573,10 @@
           verified: !!u.verified, bio: u.signature },
         { following: Number(st.followingCount), followers: Number(st.followerCount), hearts: Number(st.heartCount ?? st.heart) });
       }
-      const relation = u?.relation;
       if (own || u?.isSelf || !!viewerId && profile.uid === viewerId) profile.followAction = null;
       else if (signedOut()) profile.followAction = 'follow';
-      else if (!profile.uid || !profile.secUid) profile.followAction = 'openOnTikTok';
-      // TikTok reports a mutual follow as 3, and an inbound follow alone as 2.
-      else if (relation === 1 || relation === 3) profile.followAction = 'unfollow';
-      else if (relation === 0 || relation === 2) profile.followAction = 'follow';
-      else profile.followAction = 'openOnTikTok';
+      else profile.followAction = actionForRelation(u?.relation);
+      if (!profile.uid || !profile.secUid) profile.detail = null;
       paintFollow();
     })();
   };
@@ -1597,8 +1631,7 @@
     creator = { handle: it.handle, secUid: a.secUid || '', uid: a.uid || '', items: [], cursor: 0, more: true,
       loading: null, detail: null, private: false, failed: false, at: 0, followAction: null };
     tileAt = -1;
-    $('.pfollow').classList.remove('focused');
-    $('.pfollow').hidden = true;
+    paintFollow();
     $('.grid').textContent = '';
     $('.pnote').textContent = '';
     $('.pscroll').scrollTop = 0;
@@ -1635,10 +1668,14 @@
 
   const profileKey = (key, e) => {
     const n = tiles().length;
-    const button = $('.pfollow');
-    if (button.classList.contains('focused')) {
+    const button = $('.pfollow .focused');
+    if (button) {
       if (key === 'Enter' && !e.repeat) button.click();
       else if (key === 'ArrowDown') focusTile(creator.at);
+      else if (key === 'ArrowLeft' || key === 'ArrowRight') {
+        const next = key === 'ArrowLeft' ? button.previousElementSibling : button.nextElementSibling;
+        if (next && !next.hidden) focusFollow(next);
+      }
       return;
     }
     if (key === 'Enter') {
@@ -1647,7 +1684,8 @@
       else if (creator.failed) openTikTokProfile();
       return;
     }
-    if (key === 'ArrowUp' && tileAt < COLS && !button.hidden) return focusFollow();
+    const first = $('.pfollow button:not([hidden])');
+    if (key === 'ArrowUp' && tileAt < COLS && first) return focusFollow(first);
     if (!n) return;
     const col = tileAt % COLS;
     if (key === 'ArrowLeft') { if (col > 0) focusTile(tileAt - 1); return; }

@@ -10,7 +10,8 @@ const video = { id: '456', author, video: { playAddr: 'https://tiktok.test/video
 const pageData = scope =>
   `<script type="application/json" id="__UNIVERSAL_DATA_FOR_REHYDRATION__">${JSON.stringify({ __DEFAULT_SCOPE__: scope })}</script>`;
 
-async function openChannel(page, { relation = 0, signedIn = true, own = false, fallback = false, empty = false } = {}) {
+async function openChannel(page, { relation = 0, signedIn = true, own = false, fallback = false, empty = false,
+  profileUnavailable = false } = {}) {
   const context = { language: 'en', csrfToken: 'test-token', user: own ? { uid: author.id } : undefined };
   await page.addInitScript(() => {
     const attachShadow = Element.prototype.attachShadow;
@@ -31,6 +32,7 @@ async function openChannel(page, { relation = 0, signedIn = true, own = false, f
       case '/api/user/detail/':
         return route.fulfill({ json: fallback ? {} : { userInfo } });
       case '/@creator':
+        if (profileUnavailable) return route.fulfill({ status: 403 });
         return route.fulfill({ contentType: 'text/html', body: pageData({ 'webapp.user-detail': { userInfo } }) });
       case '/api/post/item_list/':
         return route.fulfill({ json: { statusCode: 0, itemList: empty ? [] : [video], hasMore: false } });
@@ -56,7 +58,7 @@ test('the creator follow button works with the TV remote', async t => {
   await t.test('reads a mutual follow from the profile page and confirms each change with TikTok', async () => {
     const page = await browser.newPage();
     try {
-      await openChannel(page, { relation: 3, fallback: true });
+      await openChannel(page, { relation: '3', fallback: true });
       let reject = false;
       let finishFirst;
       const firstReply = new Promise(resolve => { finishFirst = resolve; });
@@ -115,6 +117,40 @@ test('the creator follow button works with the TV remote', async t => {
       await page.getByRole('button', { name: 'Follow', exact: true }).and(page.locator('.focused')).waitFor();
       await page.keyboard.press('Enter');
       await page.getByText('Press Menu to sign in to follow creators.', { exact: true }).waitFor();
+    } finally {
+      await page.close();
+    }
+  });
+
+  await t.test('missing follow status leaves both actions on the creator profile', async () => {
+    const page = await browser.newPage();
+    try {
+      await openChannel(page, { relation: null, profileUnavailable: true });
+      const actions = [];
+      await page.route('**/api/commit/follow/user/?*', route => {
+        const type = new URL(route.request().url()).searchParams.get('type');
+        actions.push(type);
+        return route.fulfill({ json: { status_code: 0, follow_status: Number(type) } });
+      });
+
+      const follow = page.getByRole('button', { name: 'Follow', exact: true });
+      const unfollow = page.getByRole('button', { name: 'Unfollow', exact: true });
+      const replacement = page.getByRole('button', { name: /^(Follow|Open on TikTok)$/ });
+      await replacement.waitFor({ timeout: 5000 });
+      assert.equal(await replacement.textContent(), 'Follow');
+      await unfollow.waitFor();
+      await page.keyboard.press('ArrowUp');
+      await follow.and(page.locator('.focused')).waitFor();
+      await page.keyboard.press('ArrowRight');
+      await unfollow.and(page.locator('.focused')).waitFor();
+      await page.keyboard.press('Enter');
+      await unfollow.waitFor({ state: 'hidden' });
+      await follow.and(page.locator('.focused')).waitFor();
+      await page.keyboard.press('Enter');
+      await follow.waitFor({ state: 'hidden' });
+      await unfollow.and(page.locator('.focused')).waitFor();
+      assert.equal(page.url(), 'https://tiktok.test/foryou');
+      assert.deepEqual(actions, ['0', '1']);
     } finally {
       await page.close();
     }
