@@ -242,7 +242,10 @@
     x.open(post ? 'POST' : 'GET', u.toString());
     x.withCredentials = true;
     x.timeout = timeout;
-    if (post) x.setRequestHeader('tt-csrf-token', csrf);
+    if (post) {
+      x.setRequestHeader('tt-csrf-token', csrf);
+      x.setRequestHeader('content-type', 'application/x-www-form-urlencoded');
+    }
     x.onloadend = () => {
       if (x.status < 200 || x.status >= 300) return resolve(null);
       try { resolve(JSON.parse(x.responseText)); } catch (_) { resolve(null); }
@@ -253,6 +256,12 @@
   /** TikTok's like request (type 1 likes, 0 takes it back). True if TikTok took it. */
   const sendLike = (id, on) => api('/api/commit/item/digg/', { aweme_id: id, type: on ? 1 : 0 }, { post: true })
     .then(j => j?.status_code === 0);
+
+  const signedOut = () => {
+    const template = feedUrl || apiFrom;
+    const login = template && new URL(template).searchParams.get('user_is_login');
+    return login === 'false' || login === '0';
+  };
 
   // ---- TikTok's own player stays quiet on the feed ------------------------------------------------------
 
@@ -340,7 +349,7 @@
     .feedname { left: 32px; top: 26px; padding: 6px 12px; border-radius: 999px; background: rgba(254, 44, 85, 0.9);
       font-size: 13px; font-weight: 700; display: none; }
     .root.mine .feedname { display: block; }
-    .toast { position: absolute; z-index: 9; left: 50%; top: 28px; transform: translate(-50%, -8px); max-width: 70%;
+    .toast { position: absolute; z-index: 10; left: 50%; top: 28px; transform: translate(-50%, -8px); max-width: 70%;
       padding: 10px 18px; border-radius: 12px; background: rgba(22, 22, 22, 0.92); font-size: 15px; font-weight: 600;
       text-align: center; opacity: 0; transition: opacity 200ms ease, transform 200ms ease; pointer-events: none; }
     .toast.show { opacity: 1; transform: translate(-50%, 0); }
@@ -415,6 +424,11 @@
     .pbio { margin-top: 10px; max-width: 560px; font-size: 13.5px; line-height: 1.4; white-space: pre-wrap; color: rgba(255, 255, 255, 0.9);
       display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
     .pbio:empty { display: none; }
+    .pfollow { flex: none; margin-left: auto; padding: 10px 24px; border: 0; border-radius: 8px;
+      background: #333; color: #fff; font: inherit; font-size: 15px; font-weight: 700; }
+    .pfollow[data-action="follow"] { background: #c51742; }
+    .pfollow.focused, .pfollow:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+    .pfollow[aria-busy="true"] { opacity: 0.65; }
     .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
     .tile { position: relative; aspect-ratio: 3 / 4; border-radius: 8px; overflow: hidden; background: #222;
       transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 160ms ease; }
@@ -464,6 +478,7 @@
         <div class="profile"><div class="pscroll">
           <div class="phead"><img class="pav" alt="">
             <div style="min-width:0"><div class="pname"></div><div class="phandle"></div><div class="pstats"></div><div class="pbio"></div></div>
+            <button type="button" class="pfollow" hidden></button>
           </div>
           <div class="grid"></div>
           <div class="note pnote"></div>
@@ -474,6 +489,7 @@
     bar = $('.progress > div');
     likeEl = $('.like');
     burstEl = $('.burst');
+    $('.pfollow').addEventListener('click', changeFollow);
     for (let i = 0; i < 3; i++) {
       const v = document.createElement('video');
       ours.add(v);
@@ -1010,9 +1026,7 @@
   const notInterested = async () => {
     const it = items[index];
     if (items !== feed || !it || feedbackPending.has(it.id)) return;
-    const template = feedUrl || apiFrom;
-    const login = template && new URL(template).searchParams.get('user_is_login');
-    if (login === 'false' || login === '0') return toast(text().feedbackSignIn);
+    if (signedOut()) return toast(text().feedbackSignIn);
     if (!it.author?.uid) return toast(text().feedbackFailed);
 
     feedbackPending.add(it.id);
@@ -1139,6 +1153,9 @@
     en: { comments: n => `${n} comments`, replies: n => `View ${n} ${n === '1' ? 'reply' : 'replies'}`, hide: 'Hide',
       more: 'View more', none: 'No comments yet', failed: "Couldn't load. Try again later.", creator: 'Creator',
       following: 'Following', followers: 'Followers', likes: 'Likes', noVideos: 'No videos yet',
+      follow: 'Follow', unfollow: 'Unfollow', requested: 'Requested', openOnTikTok: 'Open on TikTok',
+      followSignIn: 'Press Menu to sign in to follow creators.',
+      followFailed: "Couldn't update the follow status. Try again.",
       private: 'This account is private', pinned: 'Pinned', autoOn: 'Auto: on', autoOff: 'Auto: off',
       notInterested: 'Not interested', feedbackSignIn: 'Sign in to send feedback to TikTok.',
       feedbackSending: 'Sending feedback…', feedbackFailed: "Couldn't send feedback to TikTok. Try again.",
@@ -1151,6 +1168,9 @@
     tr: { comments: n => `${n} yorum`, replies: n => `${n} yanıtı görüntüle`, hide: 'Gizle',
       more: 'Daha fazla görüntüle', none: 'Henüz yorum yok', failed: 'Yüklenemedi. Daha sonra tekrar dene.', creator: 'Üretici',
       following: 'Takip edilen', followers: 'Takipçi', likes: 'Beğeni', noVideos: 'Henüz video yok',
+      follow: 'Takip et', unfollow: 'Takibi bırak', requested: 'İstek gönderildi', openOnTikTok: "TikTok'ta aç",
+      followSignIn: 'Hesapları takip etmek için Menü tuşuna basıp giriş yap.',
+      followFailed: 'Takip durumu güncellenemedi. Tekrar dene.',
       private: 'Bu hesap gizli', pinned: 'Sabitlendi', autoOn: 'Oto: açık', autoOff: 'Oto: kapalı',
       notInterested: 'İlgilenmiyorum', feedbackSignIn: "TikTok'a geri bildirim göndermek için giriş yap.",
       feedbackSending: 'Geri bildirim gönderiliyor…', feedbackFailed: "TikTok'a geri bildirim gönderilemedi. Tekrar dene.",
@@ -1365,7 +1385,8 @@
   // go through their videos. Back goes back to the grid, then to the feed, where it was.
 
   const COLS = 6;
-  const creator = { handle: null, secUid: '', items: [], cursor: 0, more: true, loading: null, detail: null, at: 0 };
+  let creator = { handle: null, items: [], at: 0 };
+  const followRequests = new Map();
   /** Where For You or hatun modu was, while a creator's videos play. */
   let homeAt = -1;
   let tileAt = -1;
@@ -1409,6 +1430,7 @@
   const focusTile = i => {
     const all = tiles();
     if (!all.length) return;
+    $('.pfollow').classList.remove('focused');
     i = Math.max(0, Math.min(all.length - 1, i));
     all[tileAt]?.classList.remove('focused');
     tileAt = creator.at = i;
@@ -1423,31 +1445,118 @@
     if (all.length - i <= COLS * 2) morePosts();
   };
 
+  const focusFollow = () => {
+    tiles()[tileAt]?.classList.remove('focused');
+    $('.pfollow').classList.add('focused');
+    $('.pscroll').scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const paintFollow = () => {
+    const button = $('.pfollow');
+    const action = creator.followAction;
+    const busy = followRequests.has(creator.handle);
+    button.hidden = !action;
+    button.dataset.action = action || '';
+    button.textContent = action ? text()[action] : '';
+    button.setAttribute('aria-busy', String(busy));
+    button.setAttribute('aria-disabled', String(busy));
+    if (view === 'profile' && action && !creator.loading && !creator.failed && !tiles().length) focusFollow();
+  };
+
+  const openTikTokProfile = () => {
+    creator.detail = null;
+    goTo(`/@${encodeURIComponent(creator.handle)}`);
+  };
+
+  const changeFollow = async () => {
+    const profile = creator;
+    const { handle, followAction, uid, secUid } = profile;
+    if (view !== 'profile' || !followAction || followRequests.has(handle)) return;
+    if (followAction === 'openOnTikTok' || followAction === 'requested') return openTikTokProfile();
+    if (signedOut()) return toast(text().followSignIn);
+
+    const type = followAction === 'follow' ? 1 : 0;
+    const request = api('/api/commit/follow/user/', {
+      user_id: uid, sec_user_id: secUid, type, action_type: type,
+      channel_id: 0, from: 18, fromWeb: 1, from_pre: 0,
+    }, { post: true, timeout: 15_000 }).catch(() => null);
+    followRequests.set(handle, request);
+    paintFollow();
+    const reply = await request;
+    followRequests.delete(handle);
+    const status = reply?.follow_status;
+    const requested = type === 1 && profile.private && status !== 1;
+    const ok = reply?.status_code === 0 && (status == null || status === type || requested);
+    if (ok) profile.followAction = requested ? 'requested' : type ? 'unfollow' : 'follow';
+    if (creator !== profile) return;
+    paintFollow();
+    if (!ok && view === 'profile') toast(text().followFailed);
+  };
+
+  const profileFromPage = async handle => {
+    const reply = await fetch(`/@${encodeURIComponent(handle)}`, { cache: 'no-store', signal: AbortSignal.timeout(8_000) });
+    if (!reply.ok) return null;
+    const html = await reply.text();
+    const script = html.match(/<script\b[^>]*\bid=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>([\s\S]*?)<\/script>/i);
+    return script && JSON.parse(script[1]).__DEFAULT_SCOPE__?.['webapp.user-detail']?.userInfo;
+  };
+
   /** Who they are, from TikTok: their numbers now, their bio, and the id their videos are asked for by. */
   const loadDetail = () => {
-    const handle = creator.handle;
-    return creator.detail ||= api('/api/user/detail/', { uniqueId: handle, secUid: creator.secUid }).then(j => {
-      const u = j?.userInfo?.user;
-      if (!u || creator.handle !== handle) return;
-      const st = j.userInfo.statsV2 || j.userInfo.stats || {};
-      creator.secUid ||= u.secUid || '';
-      creator.private = !!u.privateAccount;
-      paintHead({ name: u.nickname, handle: u.uniqueId || handle, avatar: u.avatarMedium || u.avatarLarger || u.avatarThumb,
-        verified: !!u.verified, bio: u.signature },
-      { following: Number(st.followingCount), followers: Number(st.followerCount), hearts: Number(st.heartCount ?? st.heart) });
-    });
+    const profile = creator;
+    const { handle, secUid } = profile;
+    return profile.detail ||= (async () => {
+      const viewer = appContext()?.user;
+      const viewerId = String(viewer?.uid || viewer?.id || '');
+      const own = viewer?.uniqueId?.toLowerCase() === handle.toLowerCase()
+        || !!viewerId && profile.uid === viewerId;
+      if (own || signedOut()) {
+        profile.followAction = own ? null : 'follow';
+        paintFollow();
+      }
+      // Reopening this creator while a write is in flight must read the status after the write.
+      if (followRequests.has(handle)) await followRequests.get(handle);
+      const detail = await api('/api/user/detail/', { uniqueId: handle, secUid },
+        { timeout: 8_000 }).catch(() => null);
+      let info = detail?.userInfo;
+      if (creator !== profile) return;
+      if (!own && !signedOut() && info?.user?.relation == null) {
+        const pageInfo = await profileFromPage(handle).catch(() => null);
+        if (pageInfo?.user?.uniqueId?.toLowerCase() === handle.toLowerCase()) info = pageInfo;
+      }
+      if (creator !== profile) return;
+      const u = info?.user;
+      if (u) {
+        const st = info.statsV2 || info.stats || {};
+        profile.secUid ||= u.secUid || '';
+        profile.uid ||= u.id ? String(u.id) : '';
+        profile.private = !!u.privateAccount;
+        paintHead({ name: u.nickname, handle: u.uniqueId || handle, avatar: u.avatarMedium || u.avatarLarger || u.avatarThumb,
+          verified: !!u.verified, bio: u.signature },
+        { following: Number(st.followingCount), followers: Number(st.followerCount), hearts: Number(st.heartCount ?? st.heart) });
+      }
+      const relation = u?.relation;
+      if (own || u?.isSelf || !!viewerId && profile.uid === viewerId) profile.followAction = null;
+      else if (signedOut()) profile.followAction = 'follow';
+      else if (!profile.uid || !profile.secUid) profile.followAction = 'openOnTikTok';
+      // TikTok reports a mutual follow as 3, and an inbound follow alone as 2.
+      else if (relation === 1 || relation === 3) profile.followAction = 'unfollow';
+      else if (relation === 0 || relation === 2) profile.followAction = 'follow';
+      else profile.followAction = 'openOnTikTok';
+      paintFollow();
+    })();
   };
 
   const morePosts = () => {
     if (creator.loading || !creator.more) return creator.loading || Promise.resolve();
-    const handle = creator.handle;
+    const profile = creator;
     if (!tiles().length) waiting($('.pscroll'), true);
-    return creator.loading = (creator.secUid ? Promise.resolve() : loadDetail()).then(() => creator.secUid
+    return creator.loading = (profile.secUid ? Promise.resolve() : loadDetail()).then(() => creator === profile && profile.secUid
       // As TikTok's profile page asks: without the platform and the page it comes from, an empty answer.
-      ? api('/api/post/item_list/', { secUid: creator.secUid, count: 16, cursor: creator.cursor, coverFormat: 2,
+      ? api('/api/post/item_list/', { secUid: profile.secUid, count: 16, cursor: profile.cursor, coverFormat: 2,
         post_item_list_request_type: 0, needPinnedItemIds: true, device_platform: 'web_pc', from_page: 'user' })
       : null).then(j => {
-      if (creator.handle !== handle) return;
+      if (creator !== profile) return;
       creator.loading = null;
       waiting($('.pscroll'), false);
       if (!j || !Array.isArray(j.itemList)) {
@@ -1466,7 +1575,10 @@
       creator.items.push(...fresh);
       fresh.forEach(addTile);
       $('.pnote').textContent = creator.items.length ? '' : creator.private ? text().private : text().noVideos;
-      if (view === 'profile' && tileAt < 0) focusTile(0);
+      if (view === 'profile' && tileAt < 0) {
+        if (tiles().length) focusTile(0);
+        else paintFollow();
+      }
       if (items === creator.items) onItems();
     });
   };
@@ -1482,9 +1594,11 @@
     root.classList.add('on-profile');
     if (creator.handle === it.handle) return focusTile(creator.at);
     const a = it.author || {};
-    Object.assign(creator, { handle: it.handle, secUid: a.secUid || '', items: [], cursor: 0, more: true, loading: null,
-      detail: null, private: false, failed: false, at: 0 });
+    creator = { handle: it.handle, secUid: a.secUid || '', uid: a.uid || '', items: [], cursor: 0, more: true,
+      loading: null, detail: null, private: false, failed: false, at: 0, followAction: null };
     tileAt = -1;
+    $('.pfollow').classList.remove('focused');
+    $('.pfollow').hidden = true;
     $('.grid').textContent = '';
     $('.pnote').textContent = '';
     $('.pscroll').scrollTop = 0;
@@ -1521,12 +1635,19 @@
 
   const profileKey = (key, e) => {
     const n = tiles().length;
+    const button = $('.pfollow');
+    if (button.classList.contains('focused')) {
+      if (key === 'Enter' && !e.repeat) button.click();
+      else if (key === 'ArrowDown') focusTile(creator.at);
+      return;
+    }
     if (key === 'Enter') {
       if (e.repeat) return;
       if (n) playCreator(tileAt);
-      else if (creator.failed) goTo(`/@${encodeURIComponent(creator.handle)}`);
+      else if (creator.failed) openTikTokProfile();
       return;
     }
+    if (key === 'ArrowUp' && tileAt < COLS && !button.hidden) return focusFollow();
     if (!n) return;
     const col = tileAt % COLS;
     if (key === 'ArrowLeft') { if (col > 0) focusTile(tileAt - 1); return; }
@@ -1557,6 +1678,7 @@
     if (next === 'on') {
       if (!started) { started = true; mark('show'); show(0); starting(); }
       else if (current && !userPaused && !backgrounded && view !== 'profile') { current.play().catch(() => {}); untilMoving(current); warm(slotOf(index + 1)); }
+      if (view === 'profile') loadDetail();
       wake();
     } else {
       // The video plays on behind the menu; a pop-up, or another page, stops it.
