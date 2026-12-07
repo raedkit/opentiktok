@@ -164,6 +164,19 @@ already on a TV without losing its sign-in.
 Debug builds (`./gradlew installDebug`) can be inspected from desktop Chrome at `chrome://inspect`, and
 `falconLean.debug()` in the console shows the player's state.
 
+### Verifying APK updates
+
+Before distributing an update, compare it with the APK users already have. The check verifies both signatures
+and requires the same application ID, the same signing certificate, and a higher `versionCode`.
+
+```bash
+bash scripts/check-apk-update.sh "$ANDROID_HOME/build-tools/35.0.0" previous.apk new.apk
+```
+
+Set the new `versionCode` and `versionName` in `app/build.gradle.kts`. Keep the signing keystore used for
+previous releases so Android can install updates over them. If you distribute builds signed with the default
+debug keystore, keep that keystore too. Different machines generate their own debug signing keys.
+
 ## License
 
 [MIT](LICENSE)
