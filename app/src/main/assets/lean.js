@@ -35,10 +35,8 @@
   /** The For You feed. */
   const feed = [];
   const videoRelations = new WeakMap();
-  /** What the player plays: the feed, hatun modu, or the videos of a creator whose page it was opened from. */
+  /** What the player plays: the feed or videos opened from a creator's page. */
   let items = feed;
-  /** The feed ▲▼ come back to from a creator's videos: For You (feed) or hatun modu. */
-  let home = feed;
   const seen = new Set();
   /** TikTok's own feed request, reused for more videos and for the like request's parameters. */
   let feedUrl = null;
@@ -92,7 +90,7 @@
       tags: [...new Set([...(raw.textExtra || []).map(t => t.hashtagName), ...(raw.challenges || []).map(c => c.title)]
         .filter(Boolean).map(t => t.toLowerCase()))].slice(0, 12),
       musicId: raw.music?.id ? String(raw.music.id) : '',
-      liked: !!raw.digged, ad: !!raw.isAd,
+      liked: !!raw.digged, saved: typeof raw.collected === 'boolean' ? raw.collected : undefined, ad: !!raw.isAd,
     };
     videoRelations.set(item, a.relation);
     return item;
@@ -129,6 +127,7 @@
       const now = Date.now() / 1000;
       if (list.length) mark('cache');
       addItems(list.filter(it => {
+        delete it.saved;
         const expires = Number(new URL(it.srcs[0]).searchParams.get('expire')) || at / 1000 + 6 * 3600;
         return expires - now > 600;
       }));
@@ -292,7 +291,6 @@
     share: 'M13.6 3.8v4.4C7.2 8.9 3.4 13.3 2.8 20c2.3-3.3 5.6-4.9 10.8-5v4.4L21.4 12z',
     play: 'M7 4.2v15.6L20 12z',
     next: 'M5 4.5v15l11-7.5zM17.5 4.5H20v15h-2.5z',
-    spark: 'M10 3l1.9 5.6L17.5 10.5l-5.6 1.9L10 18l-1.9-5.6L2.5 10.5l5.6-1.9zM18 13.5l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z',
     note: 'M9 18.5a2.5 2.5 0 1 1-2.5-2.5c.4 0 .7.1 1 .2V5.5L19 3.5v12a2.5 2.5 0 1 1-2.5-2.5c.4 0 .7.1 1 .2V7.6L9 9.2z',
     tick: 'M12 2.5l2.4 1.8 3-.1.9 2.9 2.4 1.8-1 2.8 1 2.8-2.4 1.8-.9 2.9-3-.1L12 21.5l-2.4-1.8-3 .1-.9-2.9-2.4-1.8 1-2.8-1-2.8 2.4-1.8.9-2.9 3 .1zM10.6 15.2l5.6-5.6-1.3-1.3-4.3 4.3-2-2-1.3 1.3z',
   };
@@ -349,10 +347,8 @@
       box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.85); transition: transform 160ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 160ms ease; }
     .like.liked svg { fill: #fe2c55; }
     .auto.off .bubble svg { fill: rgba(255, 255, 255, 0.38); }
-    .root.mine .act.mine .bubble { background: #fe2c55; }
-    .feedname { left: 32px; top: 26px; padding: 6px 12px; border-radius: 999px; background: rgba(254, 44, 85, 0.9);
-      font-size: 13px; font-weight: 700; display: none; }
-    .root.mine .feedname { display: block; }
+    .save.saved svg { fill: #face15; }
+    .save[aria-busy="true"] .bubble { opacity: 0.65; }
     .toast { position: absolute; z-index: 10; left: 50%; top: 28px; transform: translate(-50%, -8px); max-width: 70%;
       padding: 10px 18px; border-radius: 12px; background: rgba(22, 22, 22, 0.92); font-size: 15px; font-weight: 600;
       text-align: center; opacity: 0; transition: opacity 200ms ease, transform 200ms ease; pointer-events: none; }
@@ -470,10 +466,9 @@
           <div class="act dislike"><div class="bubble">${svg(ICON.dislike)}</div><div class="count"></div></div>
           <div class="act comments"><div class="bubble">${svg(ICON.comment)}</div><div class="count"></div></div>
           <div class="act share"><div class="bubble">${svg(ICON.share)}</div><div class="count"></div></div>
-          <div class="act mine"><div class="bubble">${svg(ICON.spark)}</div><div class="count"></div></div>
+          <div class="act save" role="button"><div class="bubble">${svg(ICON.save)}</div><div class="count"></div></div>
           <div class="act auto"><div class="bubble">${svg(ICON.next)}</div><div class="count"></div></div>
         </div>
-        <div class="chrome feedname"></div>
         <div class="toast"></div>
         <div class="progress"><div></div></div>
         <div class="center"><div class="paused">${svg(ICON.play)}</div></div>
@@ -537,7 +532,7 @@
     // Switched with a new video, never under one being watched.
     if (!root.classList.contains('tiktok-font') && tiktokFont()) root.classList.add('tiktok-font');
     renderAuto();
-    renderMine();
+    renderSave(it);
     root.classList.toggle('for-you', items === feed);
     root.classList.remove('waiting-for-feed');
     for (const img of [$('.avatar'), $('.face')]) {
@@ -727,7 +722,7 @@
   };
 
   /** More of what's playing: the feed, or the creator's videos. */
-  const moreOf = () => (items === feed ? more() : items === mine.items ? moreMine() : morePosts());
+  const moreOf = () => items === feed ? more() : morePosts();
 
   let pendingStep = 0;
   const step = dir => {
@@ -788,200 +783,6 @@
     toastTimer = setTimeout(() => t.classList.remove('show'), 2400);
   };
 
-  // ---- Hatun modu ----------------------------------------------------------------------------------------
-  // A second feed, of creators the viewer picked and the creators TikTok finds like them, kept on this TV only.
-  // The button beside the video switches between it and For You; holding OK on it adds the video's creator, and
-  // so does a like in it. The videos come from TikTok's own lists: each picked creator's latest, and the latest
-  // of the accounts TikTok suggests on a picked creator's profile, those suggested for several of them first.
-  // (Not hashtags: they brought in a whole genre rather than more of what was picked.)
-
-  const MINE = 'falcon-my-feed';
-  const mine = { items: [], seen: new Set(), picked: [], found: [], asked: new Set(), shown: {},
-    loading: null, at: 0, fyAt: 0 };
-  const stored = () => { try { return JSON.parse(localStorage.getItem(MINE) || '{}'); } catch (_) { return {}; } };
-  const store = change => { try { localStorage.setItem(MINE, JSON.stringify({ ...stored(), ...change })); } catch (_) {} };
-  /** The creators picked for it, and the ones never to show in it. */
-  const seeds = () => stored().creators || [];
-  const blocked = () => new Set(stored().blocked || []);
-  const saveSeeds = creators => store({ creators });
-  /** Creators and blocks a build can carry (an untracked asset, see TikTokActivity), added once per version. */
-  (given => {
-    if (!given?.version || stored().given === given.version) return;
-    const creators = seeds().slice();
-    const known = new Set(creators.map(c => c.secUid));
-    for (const c of given.creators || []) if (c.secUid && !known.has(c.secUid)) { known.add(c.secUid); creators.push(c); }
-    store({ creators, blocked: [...new Set([...blocked(), ...(given.blocked || [])])], given: given.version });
-  })(window.falconSeeds);
-  /** Signs, in a caption or a bio, that the person may be under 18: those videos and accounts are left out. */
-  const YOUNG = [
-    /\b(1[0-7]|[5-9])\s*(yo|y\/o|yrs?|years?\s*old)\b/i, /\b(1[0-7]|[5-9])\s*ya[sş]/i, /\b(i'?m|i am|ben)\s+(1[0-7]|[5-9])\b/i,
-    /\b(teens?|teenager|minor|middle\s*school|high\s*school|highschool|freshman|sophomore|([5-9]|1[0-2])th\s*grade)\b/i,
-    /\b(lise|ortaokul|ilkokul)/i, /\b([5-9]|1[0-2])\s*\.\s*s[ıi]n[ıi]f/i, /^\s*(1[0-7])\s*$/m,
-  ];
-  const BORN = /\b(200[89]|201\d)\b|['’](0[89]|1\d)\b/;
-  const youngBio = bio => YOUNG.some(r => r.test(bio)) || BORN.test(bio);
-  const young = it => YOUNG.some(r => r.test(it.desc)) || youngBio(it.author?.bio || '');
-
-  const source = (secUid, uid = '') => ({ secUid, uid, buf: [], cursor: 0, more: true, votes: 1 });
-  /** The picked creators as sources, any added since included. */
-  const syncPicked = () => {
-    const no = blocked();
-    mine.picked = mine.picked.filter(p => !no.has(p.secUid));
-    mine.found = mine.found.filter(f => !no.has(f.secUid));
-    for (const c of seeds()) if (!no.has(c.secUid) && !mine.picked.some(p => p.secUid === c.secUid)) mine.picked.push(source(c.secUid, c.uid || ''));
-  };
-  /** A creator's next page of videos, into its buffer, asked as TikTok's profile page asks. */
-  const fill = src => api('/api/post/item_list/', { secUid: src.secUid, count: 16, cursor: src.cursor, coverFormat: 2,
-    post_item_list_request_type: 0, needPinnedItemIds: true, device_platform: 'web_pc', from_page: 'user' }).then(j => {
-    if (!j) { src.retryAt = performance.now() + RETRY_MS; return; }
-    if (!Array.isArray(j.itemList)) { src.more = false; return; }
-    src.cursor = j.cursor || src.cursor;
-    src.more = !!j.hasMore;
-    const list = j.itemList.map(toItem).filter(Boolean);
-    src.uid ||= list[0]?.author.uid || '';
-    src.buf.push(...list);
-  });
-  /** TikTok answering nothing usually means it wants a check first: that source waits this long. */
-  const RETRY_MS = 60000;
-  const resting = src => src.retryAt > performance.now();
-  /** The accounts TikTok suggests on a picked creator's profile, as sources. One suggested again gets a vote. */
-  /**
-   * TikTok's "similar accounts" are partly about the viewer, not the creator: famous accounts (verified, or
-   * followed by millions) come up beside almost anyone, and so would win on votes. They're left out.
-   */
-  const FAMOUS = 3e6;
-  const famous = (u, st) => !!u.verified || Number(st?.followerCount ?? u.followerCount ?? 0) > FAMOUS;
-  const discover = src => api('/api/user/list/', { count: 30, maxCursor: 0, minCursor: 0, scene: 151, targetUserId: src.uid,
-    isNonPersonalized: false, device_platform: 'web_pc', from_page: 'user' }).then(j => {
-    if (!j) return false;
-    mine.asked.add(src.secUid);
-    const no = blocked();
-    for (const { user: u, stats: st } of j?.userList || []) {
-      if (!u?.secUid || u.privateAccount || famous(u, st) || no.has(u.secUid) || youngBio(u.signature || '') || mine.picked.some(p => p.secUid === u.secUid)) continue;
-      const known = mine.found.find(f => f.secUid === u.secUid);
-      if (known) known.votes++; else mine.found.push(source(u.secUid, u.id || ''));
-    }
-    mine.found.sort((a, b) => b.votes - a.votes);
-    return true;
-  });
-
-  /** Videos of one creator in a session, at most: so it isn't the same few accounts over and over. */
-  const PER_CREATOR = 3;
-  const tired = src => (mine.shown[src.secUid] || 0) >= PER_CREATOR;
-  // Never the same twice: which creator comes next, whose suggestions are asked for and which of a creator's
-  // videos plays are all left to chance, with creators suggested for more picked ones likelier (votes²).
-  const any = list => list[Math.floor(Math.random() * list.length)];
-  const likely = list => {
-    let r = Math.random() * list.reduce((sum, x) => sum + x.votes * x.votes, 0);
-    return list.find(x => (r -= x.votes * x.votes) < 0) || list[list.length - 1];
-  };
-  /** One unseen video from a source, any of the ones it has. */
-  const takeFrom = (src, got) => {
-    while (src.buf.length && !tired(src)) {
-      const it = src.buf.splice(Math.floor(Math.random() * src.buf.length), 1)[0];
-      if (mine.seen.has(it.id) || it.ad || young(it)) continue;
-      mine.seen.add(it.id);
-      mine.shown[src.secUid] = (mine.shown[src.secUid] || 0) + 1;
-      got.push(it);
-      return;
-    }
-  };
-  /** At most this many of TikTok's requests per batch, a moment apart: a burst of them gets a check. */
-  const ASKS = 5;
-  const moreMine = () => mine.loading ||= (async () => {
-    syncPicked();
-    const got = [];
-    let asked = 0;
-    const ask = async request => {
-      if (asked++) await new Promise(r => setTimeout(r, 400));
-      await request();
-    };
-    // Suggestions for one more creator: the picked ones first, then the suggested ones with most votes, so the
-    // circle keeps widening. (A creator's id comes with their videos.)
-    const fresh = mine.found.filter(f => !tired(f)).length;
-    const unasked = mine.picked.filter(p => !mine.asked.has(p.secUid) && !resting(p));
-    const wider = fresh < 20 && mine.found.filter(f => !mine.asked.has(f.secUid) && f.uid && !resting(f));
-    const next = unasked.length ? any(unasked) : wider?.length ? likely(wider) : null;
-    if (next) {
-      if (!next.uid) await ask(() => fill(next));
-      if (next.uid) { if (!await discover(next)) next.retryAt = performance.now() + RETRY_MS; }
-      else if (!resting(next)) mine.asked.add(next.secUid);
-    }
-    // Then one video each from a run of creators: about two suggested ones for every picked one.
-    for (let n = 0; n < 30 && got.length < 10; n++) {
-      const fromFound = mine.found.length > 0 && Math.random() < 0.65;
-      const list = (fromFound ? mine.found : mine.picked).filter(x => !tired(x) && (x.buf.length || x.more && !resting(x)));
-      if (!list.length) continue;
-      const src = fromFound ? likely(list) : any(list);
-      if (!src.buf.length && asked < ASKS) await ask(() => fill(src));
-      takeFrom(src, got);
-    }
-    // Not one creator twice in a row, where that can be helped.
-    for (let i = 1; i < got.length; i++) {
-      if (got[i].handle !== got[i - 1].handle) continue;
-      const j = got.findIndex((x, k) => k > i && x.handle !== got[i].handle);
-      if (j > 0) [got[i], got[j]] = [got[j], got[i]];
-    }
-    mine.loading = null;
-    if (got.length) { mine.items.push(...got); onItems(); }
-    else if (items === mine.items && pendingStep) {
-      // Nothing came (TikTok wanting a check, most likely): back to For You rather than a spinner.
-      pendingStep = 0;
-      buffering(false);
-      if (!mine.items.length) toggleMine();
-      toast(text().mineNothing);
-    }
-  })();
-
-  /** Adds a video's creator to hatun modu. False if they're in it already. */
-  const addSeed = it => {
-    const secUid = it?.author?.secUid;
-    if (!secUid) return false;
-    const creators = seeds();
-    if (creators.some(c => c.secUid === secUid)) return false;
-    creators.push({ handle: it.handle, secUid, uid: it.author.uid || '' });
-    saveSeeds(creators);
-    mine.found = mine.found.filter(f => f.secUid !== secUid);
-    syncPicked();
-    return true;
-  };
-
-  /** Takes the video's creator out of hatun modu for good (not picked, never suggested again) and moves on. */
-  const dropCreator = it => {
-    const secUid = it?.author?.secUid;
-    if (!secUid) return;
-    store({ creators: seeds().filter(c => c.secUid !== secUid), blocked: [...new Set([...blocked(), secUid])] });
-    syncPicked();
-    for (let i = mine.items.length - 1; i > index; i--) if (mine.items[i].author?.secUid === secUid) mine.items.splice(i, 1);
-    toast(text().dropped);
-    step(1);
-  };
-
-  const renderMine = () => {
-    $('.act.mine .count').textContent = text().mine;
-    $('.feedname').textContent = text().mine;
-  };
-  /** For You to hatun modu and back, each where it was left. */
-  const toggleMine = () => {
-    const at = items === home ? index : homeAt;
-    homeAt = -1;
-    if (home === feed) {
-      if (!seeds().length) return toast(text().mineEmpty);
-      mine.fyAt = at;
-      home = items = mine.items;
-      root.classList.add('mine');
-      toast(text().mine);
-      if (mine.items[mine.at]) show(mine.at);
-      else { current?.pause(); index = mine.items.length - 1; step(1); }
-    } else {
-      mine.at = Math.max(0, at);
-      home = items = feed;
-      root.classList.remove('mine');
-      toast(text().forYou);
-      if (!show(Math.max(0, mine.fyAt))) waitForFeed();
-    }
-  };
-
   const onItems = () => {
     if (pendingStep && items[index + 1]) { pendingStep = 0; show(index + 1); }
     else if (started && items[index + 1] && slotOf(index + 1).dataset.id !== items[index + 1].id) {
@@ -1009,7 +810,6 @@
       if (it.liked) return;
     }
     const want = !it.liked;
-    if (want && home === mine.items) addSeed(it);
     it.liked = want;
     it.likes = Math.max(0, it.likes + (want ? 1 : -1));
     renderLike(it);
@@ -1023,6 +823,56 @@
       it.likes = Math.max(0, it.likes + (want ? -1 : 1));
       if (items[index] === it) renderLike(it);
     });
+  };
+
+  // ---- Favorites ---------------------------------------------------------------------------------------
+
+  const savedStates = new Map();
+  const savePending = new Set();
+  const savedState = it => savedStates.get(it.id) ?? it.saved;
+
+  const renderSave = it => {
+    const button = $('.act.save');
+    const saved = savedState(it);
+    const busy = savePending.has(it.id);
+    const action = signedOut() || saved === false ? 'save' : saved ? 'unsave' : busy ? 'checkingSave' : 'retrySave';
+    const label = text()[action];
+    button.classList.toggle('saved', saved === true);
+    button.querySelector('.count').textContent = label;
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-busy', String(busy));
+    button.setAttribute('aria-disabled', String(busy));
+  };
+
+  const saveVideo = async (checkOnly = false) => {
+    const it = items[index];
+    if (!it || savePending.has(it.id)) return;
+    renderSave(it);
+    if (signedOut()) {
+      if (!checkOnly) toast(text().saveSignIn);
+      return;
+    }
+
+    const saved = savedState(it);
+    if (checkOnly && saved != null) return;
+    savePending.add(it.id);
+    renderSave(it);
+    let updated;
+    if (saved == null) {
+      const detail = await api('/api/item/detail/', { itemId: it.id }, { timeout: 5_000 }).catch(() => null);
+      const video = detail?.itemInfo?.itemStruct;
+      if (String(video?.id) === it.id && typeof video.collected === 'boolean') updated = video.collected;
+    } else {
+      const reply = await api('/api/item/collect/', { itemId: it.id, secUid: it.author?.secUid || '',
+        action: saved ? 2 : 1, from_page: 'video' }, { post: true, timeout: 15_000 }).catch(() => null);
+      if ((reply?.statusCode ?? reply?.status_code) === 0) updated = !saved;
+    }
+
+    savePending.delete(it.id);
+    if (typeof updated === 'boolean') savedStates.set(it.id, updated);
+    if (items[index]?.id !== it.id) return;
+    renderSave(items[index]);
+    if (updated === undefined && !checkOnly) toast(text().saveFailed);
   };
 
   // ---- Not interested -----------------------------------------------------------------------------------
@@ -1050,13 +900,9 @@
     const at = feed.indexOf(it);
     feed.splice(at, 1);
     if (at <= furthest) furthest--;
-    if (at < mine.fyAt) mine.fyAt--;
     // A return position on the dismissed last video now points to the previous one.
-    mine.fyAt = Math.min(mine.fyAt, feed.length - 1);
-    if (home === feed) {
-      if (at < homeAt) homeAt--;
-      homeAt = Math.min(homeAt, feed.length - 1);
-    }
+    if (at < homeAt) homeAt--;
+    homeAt = Math.min(homeAt, feed.length - 1);
 
     if (items === feed && at <= index) {
       // Videos after the removed one shift left. Move their slots too, so the current/next decoder stays warm.
@@ -1079,12 +925,13 @@
   // ▶ puts the ring on the like button, ▲▼ move it to the creator's face, the comments, sharing and auto next,
   // OK presses.
 
-  const RAIL = ['author', 'like', 'dislike', 'comments', 'share', 'mine', 'auto'];
+  const RAIL = ['author', 'like', 'dislike', 'comments', 'share', 'save', 'auto'];
   /** Where the ring is on them, or -1 for not there. */
   let railAt = -1;
   const focusRail = i => {
     railAt = i;
     RAIL.forEach((name, j) => $(`.act.${name}`).classList.toggle('focused', j === i));
+    if (RAIL[i] === 'save') saveVideo(true);
     wake();
   };
   const pressRail = () => {
@@ -1094,7 +941,7 @@
     else if (what === 'comments') openComments();
     else if (what === 'author') openProfile();
     else if (what === 'share') share();
-    else if (what === 'mine') toggleMine();
+    else if (what === 'save') saveVideo();
     else if (what === 'auto') setAuto(!autoNext);
   };
 
@@ -1163,14 +1010,12 @@
       followSignIn: 'Press Menu to sign in to follow creators.',
       followFailed: "Couldn't update the follow status. Try again.",
       followProfileUnavailable: "Couldn't identify the creator. Try again.",
+      save: 'Save', unsave: 'Remove from Favorites', checkingSave: 'Checking Favorites…', retrySave: 'Check Favorites',
+      saveSignIn: 'Press Menu to sign in to save videos.', saveFailed: "Couldn't update Favorites. Try again.",
       private: 'This account is private', pinned: 'Pinned', autoOn: 'Auto: on', autoOff: 'Auto: off',
       notInterested: 'Not interested', feedbackSignIn: 'Sign in to send feedback to TikTok.',
       feedbackSending: 'Sending feedback…', feedbackFailed: "Couldn't send feedback to TikTok. Try again.",
       feedbackSent: 'Feedback sent to TikTok',
-      mine: 'hatun modu', forYou: 'For You', added: 'Added to hatun modu', already: 'Already in hatun modu',
-      dropped: 'Taken out of hatun modu',
-      mineEmpty: "hatun modu is empty. Hold OK on this button to add the video's creator.",
-      mineNothing: "TikTok didn't send hatun modu's videos. It may want a check first: open a creator's page and press OK.",
       noPosts: "Couldn't load the videos here. Press OK to open this profile on TikTok's page." },
     tr: { comments: n => `${n} yorum`, replies: n => `${n} yanıtı görüntüle`, hide: 'Gizle',
       more: 'Daha fazla görüntüle', none: 'Henüz yorum yok', failed: 'Yüklenemedi. Daha sonra tekrar dene.', creator: 'Üretici',
@@ -1180,16 +1025,24 @@
       followSignIn: 'Hesapları takip etmek için Menü tuşuna basıp giriş yap.',
       followFailed: 'Takip durumu güncellenemedi. Tekrar dene.',
       followProfileUnavailable: 'Hesap bilgileri alınamadı. Tekrar dene.',
+      save: 'Kaydet', unsave: 'Favorilerden çıkar', checkingSave: 'Favoriler kontrol ediliyor…', retrySave: 'Favorileri kontrol et',
+      saveSignIn: 'Videoları kaydetmek için Menü tuşuna basıp giriş yap.',
+      saveFailed: 'Favoriler güncellenemedi. Tekrar dene.',
       private: 'Bu hesap gizli', pinned: 'Sabitlendi', autoOn: 'Oto: açık', autoOff: 'Oto: kapalı',
       notInterested: 'İlgilenmiyorum', feedbackSignIn: "TikTok'a geri bildirim göndermek için giriş yap.",
       feedbackSending: 'Geri bildirim gönderiliyor…', feedbackFailed: "TikTok'a geri bildirim gönderilemedi. Tekrar dene.",
       feedbackSent: "TikTok'a geri bildirim gönderildi",
-      mine: 'hatun modu', forYou: 'Senin İçin', added: 'hatun moduna eklendi', already: 'Zaten hatun modunda',
-      dropped: 'hatun modundan çıkarıldı',
-      mineEmpty: 'hatun modu boş. Videonun hesabını eklemek için bu düğmede OK\'a basılı tut.',
-      mineNothing: 'TikTok hatun modunun videolarını göndermedi. Önce doğrulama istiyor olabilir: bir hesabın sayfasını açıp OK\'a bas.',
       noPosts: 'Videolar burada yüklenemedi. Profili TikTok\'un sayfasında açmak için OK\'a bas.' },
   };
+  TEXT.fr = { ...TEXT.en, follow: 'Suivre', unfollow: 'Ne plus suivre', cancelFollowRequest: 'Annuler la demande',
+    checkingFollow: 'Vérification du suivi…', retryFollow: 'Vérifier le suivi',
+    followSignIn: 'Appuie sur Menu pour te connecter et suivre des chaînes.',
+    followFailed: "Impossible de modifier le suivi. Réessaie.",
+    followProfileUnavailable: "Impossible d'identifier la chaîne. Réessaie.",
+    save: 'Enregistrer', unsave: 'Retirer des favoris',
+    checkingSave: 'Vérification des favoris…', retrySave: 'Vérifier les favoris',
+    saveSignIn: 'Appuie sur Menu pour te connecter et enregistrer des vidéos.',
+    saveFailed: "Impossible de modifier les favoris. Réessaie." };
   const text = () => TEXT[language().slice(0, 2)] || TEXT.en;
   const el = (tag, cls, content) => {
     const e = document.createElement(tag);
@@ -1397,7 +1250,7 @@
   let creator = { handle: null, items: [], at: 0 };
   const followRequests = new Map();
   const confirmedFollows = new Map();
-  /** Where For You or hatun modu was, while a creator's videos play. */
+  /** Where For You was while a creator's videos play. */
   let homeAt = -1;
   let tileAt = -1;
   const tiles = () => $('.grid').children;
@@ -1563,7 +1416,7 @@
     const reply = await api('/api/search/user/full/', { keyword: handle, cursor: 0, from_page: 'search', device_platform: 'web_pc' },
       { timeout: 5_000 }).catch(() => null);
     if (reply?.status_code !== 0 || !Array.isArray(reply.user_list)) return null;
-    const user = reply.user_list.map(entry => entry.user_info).find(u =>
+    const user = reply.user_list.map(entry => entry?.user_info).find(u =>
       u?.unique_id?.toLowerCase() === handle.toLowerCase() && (!uid || !u.uid || String(u.uid) === uid)
       && (!secUid || !u.sec_uid || u.sec_uid === secUid));
     return actionForFollowStatus(user?.follow_status);
@@ -1686,11 +1539,11 @@
   const closeProfile = () => {
     view = 'player';
     root.classList.remove('on-profile');
-    if (items !== home) {
-      items = home;
+    if (items !== feed) {
+      items = feed;
       const i = homeAt;
       homeAt = -1;
-      if (!show(i) && items === feed) waitForFeed();
+      if (!show(i)) waitForFeed();
     } else if (current && !userPaused && state === 'on' && !backgrounded) {
       current.play().catch(() => {});
       untilMoving(current);
@@ -1701,7 +1554,7 @@
   /** Plays the creator's video [i], then the rest of theirs with ▲▼. */
   const playCreator = i => {
     if (!creator.items[i]) return;
-    if (items === home) homeAt = index;
+    if (items === feed) homeAt = index;
     items = creator.items;
     view = 'player';
     root.classList.remove('on-profile');
@@ -1780,7 +1633,7 @@
     shareTick();
     if (onFeed() && !started && !feed.length && performance.now() - bornAt > GIVE_UP_MS) return giveUp();
     const tv = window.falconTv;
-    const waiting = (items === feed && started) || (items === mine.items && mine.loading);
+    const waiting = items === feed && started;
     setState(!onFeed() || !items.length && !waiting ? 'off' : tv?.popup?.() ? 'under' : tv?.mode === 'menu' ? 'menu' : 'on');
     if (state === 'off') return;
     silenceTikTok();
@@ -1806,12 +1659,9 @@
     if (view === 'comments') return commentsKey(key, e);
     if (key === 'Enter') {
       if (!e.repeat) { okDownAt = performance.now(); okHeld = false; okArmed = true; }
-      else if (okArmed && !okHeld && (railAt < 0 || RAIL[railAt] === 'like' || RAIL[railAt] === 'mine') && performance.now() - okDownAt >= HOLD_MS) {
+      else if (okArmed && !okHeld && (railAt < 0 || RAIL[railAt] === 'like') && performance.now() - okDownAt >= HOLD_MS) {
         okHeld = true;
-        // On hatun modu's button: in For You it adds the creator, in hatun modu it takes them out.
-        if (RAIL[railAt] === 'mine' && items === mine.items) dropCreator(items[index]);
-        else if (RAIL[railAt] === 'mine') toast(addSeed(items[index]) ? text().added : text().already);
-        else like(true);
+        like(true);
         wake();
       }
       return;
@@ -1874,7 +1724,7 @@
       if (railAt >= 0) focusRail(-1);
       else if (view === 'comments') closeComments();
       else if (view === 'profile') closeProfile();
-      else if (items !== home) openProfile();
+      else if (items !== feed) openProfile();
       else return false;
       return true;
     },
@@ -1897,9 +1747,6 @@
     debug: () => ({ state, view, index, items: items.length, feed: feed.length, feedUrl: !!feedUrl, apiFrom: !!apiFrom,
       failed, watched, marks, switches, ui: root?.className, userPaused, railAt, liked: items[index]?.liked,
       likes: items[index]?.likes, adsSkipped, autoNext,
-      mine: { on: home === mine.items, items: mine.items.length, at: mine.at, seeds: seeds().length, picked: mine.picked.length,
-        asked: mine.asked.size, found: mine.found.length, votes: mine.found.slice(0, 8).map(f => f.votes),
-        blocked: blocked().size },
       font: root?.classList.contains('tiktok-font'),
       thread: { id: thread.id, shown: root ? cstops().length : 0, more: thread.more, total: thread.total },
       creator: { handle: creator.handle, secUid: creator.secUid, videos: creator.items.length, more: creator.more, at: creator.at },
