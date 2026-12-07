@@ -424,11 +424,12 @@
     .pbio { margin-top: 10px; max-width: 560px; font-size: 13.5px; line-height: 1.4; white-space: pre-wrap; color: rgba(255, 255, 255, 0.9);
       display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
     .pbio:empty { display: none; }
-    .pfollow { flex: none; margin-left: auto; padding: 10px 24px; border: 0; border-radius: 8px;
+    .pactions { display: flex; flex: none; align-items: center; gap: 12px; margin-left: auto; }
+    .pactions button { padding: 10px clamp(12px, 2vw, 24px); border: 0; border-radius: 8px;
       background: #333; color: #fff; font: inherit; font-size: 15px; font-weight: 700; }
     .pfollow[data-action="follow"] { background: #c51742; }
     .pfollow[data-action="checkingFollow"], .pfollow[data-action="retryFollow"] { font-size: 13px; padding: 8px 12px; }
-    .pfollow.focused, .pfollow:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+    .pactions .focused, .pactions button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
     .pfollow[aria-busy="true"] { opacity: 0.65; }
     .grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
     .tile { position: relative; aspect-ratio: 3 / 4; border-radius: 8px; overflow: hidden; background: #222;
@@ -478,7 +479,10 @@
         <div class="profile"><div class="pscroll">
           <div class="phead"><img class="pav" alt="">
             <div style="min-width:0"><div class="pname"></div><div class="phandle"></div><div class="pstats"></div><div class="pbio"></div></div>
-            <button type="button" class="pfollow" hidden></button>
+            <div class="pactions">
+              <button type="button" class="pfollow" hidden></button>
+              <button type="button" class="pnative"></button>
+            </div>
           </div>
           <div class="grid"></div>
           <div class="note pnote"></div>
@@ -490,6 +494,7 @@
     likeEl = $('.like');
     burstEl = $('.burst');
     $('.pfollow').addEventListener('click', changeFollow);
+    $('.pnative').addEventListener('click', openTikTokProfile);
     for (let i = 0; i < 3; i++) {
       const v = document.createElement('video');
       ours.add(v);
@@ -1006,6 +1011,7 @@
       more: 'View more', none: 'No comments yet', failed: "Couldn't load. Try again later.", creator: 'Creator',
       following: 'Following', followers: 'Followers', likes: 'Likes', noVideos: 'No videos yet',
       follow: 'Follow', unfollow: 'Unfollow', cancelFollowRequest: 'Cancel follow request',
+      nativeProfile: 'View TikTok profile',
       checkingFollow: 'Checking follow status…', retryFollow: 'Retry follow status',
       followSignIn: 'Press Menu to sign in to follow creators.',
       followFailed: "Couldn't update the follow status. Try again.",
@@ -1021,6 +1027,7 @@
       more: 'Daha fazla görüntüle', none: 'Henüz yorum yok', failed: 'Yüklenemedi. Daha sonra tekrar dene.', creator: 'Üretici',
       following: 'Takip edilen', followers: 'Takipçi', likes: 'Beğeni', noVideos: 'Henüz video yok',
       follow: 'Takip et', unfollow: 'Takibi bırak', cancelFollowRequest: 'Takip isteğini iptal et',
+      nativeProfile: "TikTok profilini aç",
       checkingFollow: 'Takip durumu kontrol ediliyor…', retryFollow: 'Takip durumunu yeniden kontrol et',
       followSignIn: 'Hesapları takip etmek için Menü tuşuna basıp giriş yap.',
       followFailed: 'Takip durumu güncellenemedi. Tekrar dene.',
@@ -1035,6 +1042,7 @@
       noPosts: 'Videolar burada yüklenemedi. Profili TikTok\'un sayfasında açmak için OK\'a bas.' },
   };
   TEXT.fr = { ...TEXT.en, follow: 'Suivre', unfollow: 'Ne plus suivre', cancelFollowRequest: 'Annuler la demande',
+    nativeProfile: 'Afficher le profil TikTok',
     checkingFollow: 'Vérification du suivi…', retryFollow: 'Vérifier le suivi',
     followSignIn: 'Appuie sur Menu pour te connecter et suivre des chaînes.',
     followFailed: "Impossible de modifier le suivi. Réessaie.",
@@ -1293,7 +1301,7 @@
   const focusTile = i => {
     const all = tiles();
     if (!all.length) return;
-    $('.pfollow').classList.remove('focused');
+    $('.pactions .focused')?.classList.remove('focused');
     i = Math.max(0, Math.min(all.length - 1, i));
     all[tileAt]?.classList.remove('focused');
     tileAt = creator.at = i;
@@ -1308,9 +1316,12 @@
     if (all.length - i <= COLS * 2) morePosts();
   };
 
-  const focusFollow = () => {
+  const firstProfileAction = () => $('.pactions button:not([hidden])');
+
+  const focusProfileAction = button => {
     tiles()[tileAt]?.classList.remove('focused');
-    $('.pfollow').classList.add('focused');
+    $('.pactions .focused')?.classList.remove('focused');
+    button.classList.add('focused');
     $('.pscroll').scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -1318,17 +1329,20 @@
     const button = $('.pfollow');
     const action = creator.followAction;
     const busy = action === 'checkingFollow' || followRequests.has(creator.handle);
+    $('.pnative').textContent = text().nativeProfile;
     button.hidden = !action || action === 'blocked';
     button.dataset.action = action || '';
     button.textContent = button.hidden ? '' : text()[action];
     button.setAttribute('aria-busy', String(busy));
     button.setAttribute('aria-disabled', String(busy));
-    if (button.hidden) button.classList.remove('focused');
-    else if (view === 'profile' && !creator.loading && !creator.failed && !tiles().length) focusFollow();
+    if (button.hidden && button.classList.contains('focused')) focusProfileAction($('.pnative'));
+    if (view === 'profile' && !creator.loading && !tiles().length && !$('.pactions .focused')) {
+      focusProfileAction(creator.failed ? $('.pnative') : firstProfileAction());
+    }
   };
 
   const openTikTokProfile = () => {
-    creator.detail = null;
+    creator.refreshFollow = true;
     goTo(`/@${encodeURIComponent(creator.handle)}`);
   };
 
@@ -1426,7 +1440,11 @@
   const loadDetail = () => {
     const profile = creator;
     const { handle, secUid } = profile;
-    return profile.detail ||= (async () => {
+    const refresh = profile.refreshFollow;
+    if (profile.detail && !refresh) return profile.detail;
+    profile.refreshFollow = false;
+    const isCurrent = () => creator === profile && profile.detail === request;
+    const request = (async () => {
       const viewer = appContext()?.user;
       const viewerId = String(viewer?.uid || viewer?.id || '');
       const own = viewer?.uniqueId?.toLowerCase() === handle.toLowerCase()
@@ -1435,10 +1453,14 @@
       paintFollow();
       // Reopening this creator while a write is in flight must read the status after the write.
       if (followRequests.has(handle)) await followRequests.get(handle);
+      if (refresh) {
+        profile.feedRelation = null;
+        confirmedFollows.delete(profile.secUid);
+      }
       const detail = await api('/api/user/detail/', { uniqueId: handle, secUid },
         { timeout: 8_000 }).catch(() => null);
       let info = detail?.userInfo;
-      if (creator !== profile) return;
+      if (!isCurrent()) return;
       const user = info?.user;
       const feedAction = actionForRelation(profile.feedRelation);
       if (!own && !signedOut() && ((!actionForRelation(user?.relation) && !feedAction)
@@ -1448,7 +1470,7 @@
           info = { ...info, ...pageInfo, user: { ...user, ...pageInfo.user } };
         }
       }
-      if (creator !== profile) return;
+      if (!isCurrent()) return;
       const u = info?.user;
       if (u) {
         const st = info.statsV2 || info.stats || {};
@@ -1466,11 +1488,12 @@
           ?? await searchFollowAction(profile);
         action ||= 'retryFollow';
       }
-      if (creator !== profile) return;
+      if (!isCurrent()) return;
       profile.followAction = action;
       if (action === 'retryFollow' || !profile.uid || !profile.secUid) profile.detail = null;
       paintFollow();
     })();
+    return profile.detail = request;
   };
 
   const morePosts = () => {
@@ -1490,7 +1513,10 @@
           // TikTok can still answer nothing here, wanting a check first. Its own profile page then asks for that
           // check, which the remote can do (tv.js), and shows them.
           creator.failed = !creator.private;
-          if (!tiles().length) $('.pnote').textContent = creator.private ? text().private : text().noPosts;
+          if (!tiles().length) {
+            $('.pnote').textContent = creator.private ? text().private : text().noPosts;
+            if (view === 'profile' && creator.failed) focusProfileAction($('.pnative'));
+          }
           return;
         }
       }
@@ -1526,7 +1552,7 @@
     creator = { handle: it.handle, secUid: a.secUid || '', uid: a.uid || '', items: [], cursor: 0, more: true,
       loading: null, detail: null, private: false, failed: false, at: 0, followAction: null, feedRelation: videoRelations.get(it) };
     tileAt = -1;
-    paintFollow();
+    $('.pactions .focused')?.classList.remove('focused');
     $('.grid').textContent = '';
     $('.pnote').textContent = '';
     $('.pscroll').scrollTop = 0;
@@ -1563,10 +1589,14 @@
 
   const profileKey = (key, e) => {
     const n = tiles().length;
-    const button = $('.pfollow');
-    if (button.classList.contains('focused')) {
+    const button = $('.pactions .focused');
+    if (button) {
       if (key === 'Enter' && !e.repeat) button.click();
       else if (key === 'ArrowDown') focusTile(creator.at);
+      else if (key === 'ArrowLeft' || key === 'ArrowRight') {
+        const next = key === 'ArrowLeft' ? button.previousElementSibling : button.nextElementSibling;
+        if (next && !next.hidden) focusProfileAction(next);
+      }
       return;
     }
     if (key === 'Enter') {
@@ -1575,7 +1605,7 @@
       else if (creator.failed) openTikTokProfile();
       return;
     }
-    if (key === 'ArrowUp' && tileAt < COLS && !button.hidden) return focusFollow();
+    if (key === 'ArrowUp' && tileAt < COLS) return focusProfileAction(firstProfileAction());
     if (!n) return;
     const col = tileAt % COLS;
     if (key === 'ArrowLeft') { if (col > 0) focusTile(tileAt - 1); return; }

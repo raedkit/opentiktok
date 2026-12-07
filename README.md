@@ -34,6 +34,7 @@ likes and Following are the same as on your phone.
   ▲▼ go through theirs; Back takes you to their page, then to your feed where you were. From the first row
   of the grid, press ▲ and then OK on Follow or Unfollow to update your TikTok account.
   If TikTok's follow status is unavailable, choose Retry follow status to check again.
+  Press ▶ in the header to reach View TikTok profile and OK to open the full profile.
 - **Send a video to friends.** The share button beside the video opens TikTok's own share panel, on "Send to
   friends", and you pick who gets it with the remote. When the panel closes, you're back in your feed.
 - **Messages.** In TikTok's menu (◀), Messages lists your chats beside the video. OK opens one, ▲▼ go back
