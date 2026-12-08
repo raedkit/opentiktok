@@ -12,7 +12,7 @@ const video = {
   author: { id: '123', uniqueId: 'creator', secUid: 'creator-key' },
 };
 
-async function openFeed(page, { collected = false, signedIn = true } = {}) {
+async function openFeed(page, { collected = false, signedIn = true, cached = false, nativePage = false } = {}) {
   page.setDefaultTimeout(5000);
   await page.addInitScript(() => {
     localStorage.setItem('falcon-auto-next', '0');
@@ -21,7 +21,12 @@ async function openFeed(page, { collected = false, signedIn = true } = {}) {
       return attachShadow.call(this, this.id === 'falcon-lean' ? { mode: 'open' } : options);
     };
   });
+  if (cached) await page.addInitScript(cachedVideo => {
+    localStorage.setItem('falcon-lean-next', JSON.stringify({ at: Date.now(), items: [cachedVideo] }));
+  }, { id: video.id, srcs: [video.video.playAddr], author: video.author, handle: video.author.uniqueId,
+    desc: '', name: 'Creator', saved: false });
   await page.addInitScript({ path: lean });
+  if (nativePage) await page.addInitScript({ path: path.join(__dirname, '../app/src/main/assets/tv.js') });
   await page.route('https://tiktok.test/**', route => {
     switch (new URL(route.request().url()).pathname) {
       case '/foryou':
@@ -33,7 +38,18 @@ async function openFeed(page, { collected = false, signedIn = true } = {}) {
               'webapp.foryou.video': { itemList: [{ ...video, collected }, { ...video, id: '457', collected }] },
             } })}
           </script>
-          <script>fetch('/api/bootstrap/?aid=1988&user_is_login=${signedIn}');</script>` });
+          <script>
+            fetch('/api/bootstrap/?aid=1988&user_is_login=${signedIn}');
+            addEventListener('popstate', () => {
+              document.querySelector('[data-e2e="favorite-icon"]')?.remove();
+              if (!location.pathname.endsWith('/video/456')) return;
+              const button = document.createElement('button');
+              button.dataset.e2e = 'favorite-icon';
+              button.textContent = 'Ajouter aux Favoris TikTok';
+              button.addEventListener('click', () => { button.textContent = 'Retirer des Favoris TikTok'; });
+              document.body.append(button);
+            });
+          </script>` });
       case '/video.webm':
         return route.fulfill({ path: blankVideo, contentType: 'video/webm' });
       default:
@@ -57,7 +73,6 @@ test('favorites in the video action rail', async t => {
     const page = await browser.newPage();
     t.after(() => page.close());
     await openFeed(page);
-    let reject = false;
     let confirmSave;
     const firstSave = new Promise(resolve => { confirmSave = resolve; });
     const actions = [];
@@ -66,7 +81,7 @@ test('favorites in the video action rail', async t => {
       const params = new URL(request.url()).searchParams;
       actions.push([request.method(), params.get('itemId'), params.get('secUid'), params.get('action')]);
       if (actions.length === 1) await firstSave;
-      return route.fulfill({ json: { statusCode: reject ? 1 : 0 } });
+      return route.fulfill({ json: { statusCode: 0 } });
     });
 
     await focusFavorites(page);
@@ -78,19 +93,65 @@ test('favorites in the video action rail', async t => {
     await page.keyboard.press('Enter');
     confirmSave();
     await unsave.waitFor();
+    await page.getByText('Vidéo ajoutée aux favoris', { exact: true }).waitFor();
 
-    reject = true;
-    await page.keyboard.press('Enter');
-    await page.getByText('Impossible de modifier les favoris. Réessaie.', { exact: true }).waitFor();
-    await unsave.waitFor();
-    reject = false;
     await page.keyboard.press('Enter');
     await save.waitFor();
+    await page.getByText('Vidéo retirée des favoris', { exact: true }).waitFor();
     assert.deepEqual(actions, [
       ['POST', '456', 'creator-key', '1'],
       ['POST', '456', 'creator-key', '2'],
-      ['POST', '456', 'creator-key', '2'],
     ]);
+  });
+
+  await t.test('uses fresh feed status for a cached video', async t => {
+    const page = await browser.newPage();
+    t.after(() => page.close());
+    await openFeed(page, { collected: true, cached: true });
+    await focusFavorites(page);
+    await page.getByRole('button', { name: 'Retirer des favoris', exact: true }).and(page.locator('.focused')).waitFor();
+  });
+
+  await t.test('can save when the favorite status lookup is unavailable', async t => {
+    const page = await browser.newPage();
+    t.after(() => page.close());
+    await openFeed(page, { collected: null });
+    let action;
+    await page.route('**/api/item/collect/?*', route => {
+      action = new URL(route.request().url()).searchParams.get('action');
+      return route.fulfill({ json: { statusCode: 0 } });
+    });
+    await focusFavorites(page);
+    await page.getByRole('button', { name: 'Enregistrer', exact: true }).and(page.locator('.focused')).waitFor();
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Retirer des favoris', exact: true }).and(page.locator('.focused')).waitFor();
+    assert.equal(action, '1');
+  });
+
+  await t.test('opens and focuses TikTok’s favorite button after the direct request is rejected', async t => {
+    const page = await browser.newPage();
+    t.after(() => page.close());
+    await openFeed(page, { nativePage: true });
+    let writes = 0;
+    await page.route('**/api/item/collect/?*', route => {
+      writes++;
+      return route.fulfill({ json: { statusCode: 1 } });
+    });
+    await page.route('**/api/item/detail/?*', route => route.fulfill({ json: {
+      itemInfo: { itemStruct: { id: '456', collected: true } },
+    } }));
+    await focusFavorites(page);
+    await page.getByRole('button', { name: 'Enregistrer', exact: true }).and(page.locator('.focused')).waitFor();
+    await page.keyboard.press('Enter');
+    await page.waitForURL('**/@creator/video/456');
+    await page.getByRole('button', { name: 'Ajouter aux Favoris TikTok', exact: true }).waitFor();
+    await page.locator('#falcon-ring.on').waitFor();
+    await page.keyboard.press('Enter');
+    await page.getByRole('button', { name: 'Retirer des Favoris TikTok', exact: true }).waitFor();
+    assert.equal(writes, 1);
+    assert.equal(await page.evaluate(() => window.falconTv.back()), true);
+    await page.waitForURL('**/foryou');
+    await page.getByRole('button', { name: 'Retirer des favoris', exact: true }).and(page.locator('.focused')).waitFor();
   });
 
   await t.test('checks TikTok when the video has no favorite status', async t => {

@@ -42,7 +42,8 @@ likes and Following are the same as on your phone.
   goes from the chat to your chats, then closes them.
 - **No ads.** Ads in the feed are left out as they arrive, so they never play.
 - **Save videos.** Use the bookmark beside the video to add it to your TikTok Favorites. Press it again to
-  remove the video from Favorites.
+  remove the video from Favorites. If TikTok rejects the direct request, the app opens the video's TikTok
+  page and selects its bookmark. Press OK there to use TikTok's own control, then Back to return.
 - **Plays on by itself.** When a video ends, the next one starts, so the feed runs hands-free. The last button
   beside the video turns that off (the video then starts over, as on TikTok), and the app remembers the choice.
 - **The rest of TikTok works with the remote.** ◀ opens TikTok's menu (Following, Explore, LIVE, your profile…).

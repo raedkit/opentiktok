@@ -29,15 +29,15 @@
   const AWAKE_MS = 5_000;
   /** Holding OK this long likes the video, like a double tap on the phone. */
   const HOLD_MS = 450;
-  /** Sharing: how long TikTok's page for the video has to show its share button. */
-  const SHARE_WAIT_MS = 15_000;
+  /** How long TikTok's video page has to render its action buttons. */
+  const VIDEO_PAGE_WAIT_MS = 15_000;
 
   /** The For You feed. */
   const feed = [];
   const videoRelations = new WeakMap();
   /** What the player plays: the feed or videos opened from a creator's page. */
   let items = feed;
-  const seen = new Set();
+  const seen = new Map();
   /** TikTok's own feed request, reused for more videos and for the like request's parameters. */
   let feedUrl = null;
   /** Any other of TikTok's own API requests, for their parameters until the feed request has been seen. */
@@ -101,8 +101,16 @@
   const addItems = list => {
     let added = 0;
     for (const it of list) {
-      if (!it || seen.has(it.id)) continue;
-      seen.add(it.id);
+      if (!it) continue;
+      if (seen.has(it.id)) {
+        const existing = seen.get(it.id);
+        if (existing && existing.saved == null && it.saved != null) {
+          existing.saved = it.saved;
+          if (root && items[index] === existing) renderSave(existing);
+        }
+        continue;
+      }
+      seen.set(it.id, it.ad ? null : it);
       if (it.ad) { adsSkipped++; continue; }
       feed.push(it);
       added++;
@@ -834,50 +842,75 @@
 
   const savedStates = new Map();
   const savePending = new Set();
+  const saveReads = new Map();
+  let nativeFavorite = null;
   const savedState = it => savedStates.get(it.id) ?? it.saved;
 
   const renderSave = it => {
     const button = $('.act.save');
     const saved = savedState(it);
     const busy = savePending.has(it.id);
-    const action = signedOut() || saved === false ? 'save' : saved ? 'unsave' : busy ? 'checkingSave' : 'retrySave';
-    const label = text()[action];
-    button.classList.toggle('saved', saved === true);
+    const collected = !signedOut() && saved === true;
+    const label = text()[collected ? 'unsave' : 'save'];
+    button.classList.toggle('saved', collected);
     button.querySelector('.count').textContent = label;
     button.setAttribute('aria-label', label);
     button.setAttribute('aria-busy', String(busy));
     button.setAttribute('aria-disabled', String(busy));
   };
 
-  const saveVideo = async (checkOnly = false) => {
+  const readSavedState = async it => {
+    if (signedOut() || savedState(it) != null || savePending.has(it.id) || saveReads.has(it.id)) return;
+    const request = api('/api/item/detail/', { itemId: it.id, device_platform: 'web_pc' }, { timeout: 5_000 })
+      .catch(() => null);
+    saveReads.set(it.id, request);
+    const detail = await request;
+    if (saveReads.get(it.id) !== request) return;
+    saveReads.delete(it.id);
+    const video = detail?.itemInfo?.itemStruct;
+    if (String(video?.id) !== it.id || typeof video.collected !== 'boolean') return;
+    savedStates.set(it.id, video.collected);
+    if (items[index]?.id === it.id) renderSave(items[index]);
+  };
+
+  const saveVideo = async () => {
     const it = items[index];
     if (!it || savePending.has(it.id)) return;
-    renderSave(it);
-    if (signedOut()) {
-      if (!checkOnly) toast(text().saveSignIn);
-      return;
-    }
-
-    const saved = savedState(it);
-    if (checkOnly && saved != null) return;
+    if (signedOut()) return toast(text().saveSignIn);
+    const want = savedState(it) !== true;
+    saveReads.delete(it.id);
     savePending.add(it.id);
     renderSave(it);
-    let updated;
-    if (saved == null) {
-      const detail = await api('/api/item/detail/', { itemId: it.id }, { timeout: 5_000 }).catch(() => null);
-      const video = detail?.itemInfo?.itemStruct;
-      if (String(video?.id) === it.id && typeof video.collected === 'boolean') updated = video.collected;
-    } else {
-      const reply = await api('/api/item/collect/', { itemId: it.id, secUid: it.author?.secUid || '',
-        action: saved ? 2 : 1, from_page: 'video' }, { post: true, timeout: 15_000 }).catch(() => null);
-      if ((reply?.statusCode ?? reply?.status_code) === 0) updated = !saved;
-    }
-
+    const reply = await api('/api/item/collect/', { itemId: it.id, secUid: it.author?.secUid || '',
+      action: want ? 1 : 2, from_page: 'video' }, { post: true, timeout: 15_000 }).catch(() => null);
     savePending.delete(it.id);
-    if (typeof updated === 'boolean') savedStates.set(it.id, updated);
+    const accepted = (reply?.statusCode ?? reply?.status_code) === 0;
+    if (accepted) savedStates.set(it.id, want);
     if (items[index]?.id !== it.id) return;
     renderSave(items[index]);
-    if (updated === undefined && !checkOnly) toast(text().saveFailed);
+    if (accepted) toast(text()[want ? 'saveDone' : 'unsaveDone']);
+    else if (it.handle && view === 'player' && state === 'on' && RAIL[railAt] === 'save') {
+      const path = videoPage(it);
+      nativeFavorite = { it, path, until: performance.now() + VIDEO_PAGE_WAIT_MS, focused: false };
+      focusRail(-1);
+      goTo(path);
+    } else toast(text().saveFailed);
+  };
+
+  const favoriteTick = () => {
+    if (!nativeFavorite) return;
+    const { it, path, until, focused } = nativeFavorite;
+    if (!onFeed()) {
+      if (!focused && location.pathname === path && performance.now() < until) {
+        nativeFavorite.focused = window.falconTv?.focusFavorite?.() || false;
+      }
+      return;
+    }
+    nativeFavorite = null;
+    if (focused) window.falconTv?.video?.();
+    it.saved = undefined;
+    savedStates.delete(it.id);
+    if (view === 'player' && items[index] === it) focusRail(RAIL.indexOf('save'));
   };
 
   // ---- Not interested -----------------------------------------------------------------------------------
@@ -904,6 +937,7 @@
   const dismissFromFeed = it => {
     const at = feed.indexOf(it);
     feed.splice(at, 1);
+    seen.set(it.id, null);
     if (at <= furthest) furthest--;
     // A return position on the dismissed last video now points to the previous one.
     if (at < homeAt) homeAt--;
@@ -936,7 +970,10 @@
   const focusRail = i => {
     railAt = i;
     RAIL.forEach((name, j) => $(`.act.${name}`).classList.toggle('focused', j === i));
-    if (RAIL[i] === 'save') saveVideo(true);
+    if (RAIL[i] === 'save' && items[index]) {
+      renderSave(items[index]);
+      readSavedState(items[index]);
+    }
     wake();
   };
   const pressRail = () => {
@@ -961,6 +998,7 @@
     dispatchEvent(new PopStateEvent('popstate', { state: history.state }));
     tick();
   };
+  const videoPage = it => `/@${encodeURIComponent(it.handle)}/video/${it.id}`;
 
   /** While sharing: when it started, and how far it got. */
   let sharing = null;
@@ -969,7 +1007,7 @@
     if (!it?.handle) return;
     focusRail(-1);
     sharing = { at: performance.now(), panel: false, friends: false, quietSince: 0 };
-    goTo(`/@${encodeURIComponent(it.handle)}/video/${it.id}`);
+    goTo(videoPage(it));
   };
   const doneSharing = () => {
     sharing = null;
@@ -986,7 +1024,7 @@
       if (button && !open) {
         (button.closest('button') || button).click();
         sharing.panel = true;
-      } else if (!open && performance.now() - sharing.at > SHARE_WAIT_MS) {
+      } else if (!open && performance.now() - sharing.at > VIDEO_PAGE_WAIT_MS) {
         // TikTok's page didn't come (or wanted a check, now closed): back to the feed.
         doneSharing();
       }
@@ -1016,7 +1054,7 @@
       followSignIn: 'Press Menu to sign in to follow creators.',
       followFailed: "Couldn't update the follow status. Try again.",
       followProfileUnavailable: "Couldn't identify the creator. Try again.",
-      save: 'Save', unsave: 'Remove from Favorites', checkingSave: 'Checking Favorites…', retrySave: 'Check Favorites',
+      save: 'Save', unsave: 'Remove from Favorites', saveDone: 'Added to Favorites', unsaveDone: 'Removed from Favorites',
       saveSignIn: 'Press Menu to sign in to save videos.', saveFailed: "Couldn't update Favorites. Try again.",
       private: 'This account is private', pinned: 'Pinned', autoOn: 'Auto: on', autoOff: 'Auto: off',
       notInterested: 'Not interested', feedbackSignIn: 'Sign in to send feedback to TikTok.',
@@ -1032,7 +1070,7 @@
       followSignIn: 'Hesapları takip etmek için Menü tuşuna basıp giriş yap.',
       followFailed: 'Takip durumu güncellenemedi. Tekrar dene.',
       followProfileUnavailable: 'Hesap bilgileri alınamadı. Tekrar dene.',
-      save: 'Kaydet', unsave: 'Favorilerden çıkar', checkingSave: 'Favoriler kontrol ediliyor…', retrySave: 'Favorileri kontrol et',
+      save: 'Kaydet', unsave: 'Favorilerden çıkar', saveDone: 'Favorilere eklendi', unsaveDone: 'Favorilerden çıkarıldı',
       saveSignIn: 'Videoları kaydetmek için Menü tuşuna basıp giriş yap.',
       saveFailed: 'Favoriler güncellenemedi. Tekrar dene.',
       private: 'Bu hesap gizli', pinned: 'Sabitlendi', autoOn: 'Oto: açık', autoOff: 'Oto: kapalı',
@@ -1048,7 +1086,7 @@
     followFailed: "Impossible de modifier le suivi. Réessaie.",
     followProfileUnavailable: "Impossible d'identifier la chaîne. Réessaie.",
     save: 'Enregistrer', unsave: 'Retirer des favoris',
-    checkingSave: 'Vérification des favoris…', retrySave: 'Vérifier les favoris',
+    saveDone: 'Vidéo ajoutée aux favoris', unsaveDone: 'Vidéo retirée des favoris',
     saveSignIn: 'Appuie sur Menu pour te connecter et enregistrer des vidéos.',
     saveFailed: "Impossible de modifier les favoris. Réessaie." };
   const text = () => TEXT[language().slice(0, 2)] || TEXT.en;
@@ -1661,6 +1699,7 @@
   function tick() {
     if (failed || !document.documentElement) return;
     shareTick();
+    favoriteTick();
     if (onFeed() && !started && !feed.length && performance.now() - bornAt > GIVE_UP_MS) return giveUp();
     const tv = window.falconTv;
     const waiting = items === feed && started;
@@ -1750,6 +1789,10 @@
     back() {
       // Sharing, with TikTok's panel already closed: straight back to the feed.
       if (sharing && !window.falconTv?.popup?.()) { doneSharing(); return true; }
+      if (nativeFavorite && location.pathname === nativeFavorite.path && !window.falconTv?.popup?.()) {
+        history.back();
+        return true;
+      }
       if (state !== 'on') return false;
       if (railAt >= 0) focusRail(-1);
       else if (view === 'comments') closeComments();
